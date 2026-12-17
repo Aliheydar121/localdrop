@@ -1,0 +1,18 @@
+# LocalDrop runtime data (created next to the EXE or project root)
+/LocalDrop/
+/runtime.json
+
+# Python / build artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+*.spec.bak
+
+# Test artifacts
+*.png
+!assets/*.png
+e2e_*.png
+dbg_*.png
+LocalDrop_screenshot_*.png
