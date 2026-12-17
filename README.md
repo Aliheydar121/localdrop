@@ -116,13 +116,13 @@ If the EXE folder is not writable (e.g. `Program Files`), LocalDrop falls back t
 
 ### Network limitations (by design)
 
-LocalDrop cannot and does not try to bypass router **AP/client isolation**, guest-network restrictions, VLAN segmentation, VPNs or corporate firewalls. If devices cannot reach each other, the Diagnostics section explains what to check. A phone hotspot with both devices connected usually works. Ethernet ↔ Wi-Fi on the same LAN works when the router permits client-to-client traffic.
+LocalDrop cannot and does not try to bypass router **AP/client isolation**, guest-network restrictions, VLAN segmentation, VPNs or corporate firewalls. If devices cannot reach each other, the Diagnostics section explains what to check. A hotspot with both devices connected usually works. Ethernet ↔ Wi-Fi on the same LAN works when the router permits client-to-client traffic.
 
 ### Testing status & known limitations
 
 This is **v1.0.0**, developed and tested by a single author on a limited set of devices. Be aware of the following real-world findings:
 
-- **Hotspot required in testing:** in my testing, the PC and the phone had to be connected through a **phone hotspot** for file transfers to work at all. On the local Wi-Fi networks I had available, the devices could not reach each other reliably enough to transfer files.
+- **Hotspot required in testing:** in my testing, the PC and the phone had to be connected through a **hotspot** for file transfers to work at all. On the local Wi-Fi networks I had available, the devices could not reach each other reliably enough to transfer files.
 - **Phone → PC works; PC → phone was not achievable in my setup:** I was able to send files **from the phone to the PC** successfully (upload path verified). However, I was **not** able to configure my phone's network in a way that let the phone properly **receive** files from the PC (download path), so that direction is **untested in practice**.
 - **Theoretically both directions should work:** the download path is implemented, covered by the automated test suite, and uses standard streaming HTTP downloads. With a **properly configured network** (both devices on the same subnet, no AP/client isolation, firewall allowing the app, correct network interface selected in the QR dropdown), everything should work in both directions.
 - **Your mileage may vary:** treat host → device transfers as *experimental* until they have been verified on your network. If a direction fails, check the **Diagnostics** card first (interface selection, firewall rule, AP isolation).
@@ -245,7 +245,7 @@ localdrop/
 
 ### Known scope boundaries
 
-- Tested primarily via a phone hotspot; device-to-device visibility depends heavily on the network (see **Testing status & known limitations**).
+- Tested primarily via a hotspot; device-to-device visibility depends heavily on the network (see **Testing status & known limitations**).
 - Host → device (download) transfers are implemented and unit-tested but were not verifiable on the author's phone network configuration.
 - No Android app, no permanent pairing, no discovery/mDNS, no cloud/relay, no pause/resume, no HTTPS.
 - Folder drag-and-drop is not used; folder selection happens through the folder picker (or zip it yourself).
