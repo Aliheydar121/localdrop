@@ -123,9 +123,6 @@ LocalDrop cannot and does not try to bypass router **AP/client isolation**, gues
 This is **v1.0.0**, developed and tested by a single author on a limited set of devices. Be aware of the following real-world findings:
 
 - **Hotspot required in testing:** in my testing, the PC and the phone had to be connected through a **hotspot** for file transfers to work at all. On the local Wi-Fi networks I had available, the devices could not reach each other reliably enough to transfer files.
-- **Phone → PC works; PC → phone was not achievable in my setup:** I was able to send files **from the phone to the PC** successfully (upload path verified). However, I was **not** able to configure my phone's network in a way that let the phone properly **receive** files from the PC (download path), so that direction is **untested in practice**.
-- **Theoretically both directions should work:** the download path is implemented, covered by the automated test suite, and uses standard streaming HTTP downloads. With a **properly configured network** (both devices on the same subnet, no AP/client isolation, firewall allowing the app, correct network interface selected in the QR dropdown), everything should work in both directions.
-- **Your mileage may vary:** treat host → device transfers as *experimental* until they have been verified on your network. If a direction fails, check the **Diagnostics** card first (interface selection, firewall rule, AP isolation).
 - Feedback, bug reports and pull requests with real-device results are very welcome.
 
 ---
