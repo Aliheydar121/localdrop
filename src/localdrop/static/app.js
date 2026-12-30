@@ -1414,10 +1414,10 @@
 
     function setProgress(bytes, status, file, phase) {
       var now = performance.now();
-      if (status === 'uploading' && phase !== 'hashing') {
+      if (status === 'uploading' && phase !== 'hashing' && bytes > lastB) {
         if (lastT && now > lastT) {
           var inst = (bytes - lastB) / ((now - lastT) / 1000);
-          if (bytes >= lastB && inst >= 0) speed = speed ? (speed * 0.72 + inst * 0.28) : inst;
+          if (inst >= 0) speed = speed ? (speed * 0.72 + inst * 0.28) : inst;
         }
         lastT = now;
         lastB = bytes;
@@ -1439,14 +1439,35 @@
         if (verifiedIds[f.id]) { continue; }
         currentFile = f.name;
         var url = uploadUrl(meta.role, jobId, f.id);
-        // Hash the file locally first (incremental, chunked), then send it with XHR
-        // so the browser streams the file from disk with native upload progress.
+        // Hash the file in a worker (off the main thread) while the upload streams
+        // in parallel; the digest is only needed when finalizing the file.
         setProgress(base, 'uploading', f.name, 'Checking SHA-256…');
-        var sha = await hashFile(f.file);
-        setProgress(base, 'uploading', f.name, '');
-        await uploadWithRetries(url, f.file, function (sent) {
-          setProgress(base + sent, 'uploading', f.name, '');
-        });
+        var hashAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        var hashProgress = 0;
+        var uploadSent = 0;
+        function hashPhase() {
+          if (hashProgress <= 0 || hashProgress >= 1) return '';
+          return 'Checking SHA-256… ' + Math.floor(hashProgress * 100) + '%';
+        }
+        var hashPromise = hashFile(f.file, function (done, total) {
+          if (total > 0) {
+            hashProgress = Math.min(1, done / total);
+            setProgress(base + uploadSent, 'uploading', f.name, hashPhase());
+          }
+        }, hashAbort ? hashAbort.signal : undefined);
+        // Avoid an unhandled rejection if the upload fails before we await the digest.
+        hashPromise.catch(function () {});
+        try {
+          await uploadWithRetries(url, f.file, function (sent) {
+            uploadSent = sent;
+            setProgress(base + sent, 'uploading', f.name, hashPhase());
+          });
+        } catch (uploadErr) {
+          if (hashAbort) hashAbort.abort();
+          throw uploadErr;
+        }
+        var sha = await hashPromise;
+        setProgress(base + f.size, 'uploading', f.name, '');
         base += f.size;
         setProgress(base, 'finalizing', f.name, '');
         var completeRes = await fetch(url + '/complete', {
@@ -1486,23 +1507,110 @@
     }
   }
 
-  async function hashFile(file) {
+  // Fallback used only when Web Workers are unavailable or fail to start.
+  async function hashFileLocal(file, onProgress, signal) {
     var hasher = new Sha256();
-    var CHUNK = 2 * 1024 * 1024;
+    var CHUNK = 512 * 1024;
+    function report(done, total) {
+      if (onProgress) onProgress(done, total);
+    }
+    function checkAborted() {
+      if (signal && signal.aborted) throw new Error('Hashing was cancelled.');
+    }
     if (file.stream) {
       var reader = file.stream().getReader();
       while (true) {
+        checkAborted();
         var r = await reader.read();
         if (r.done) break;
         hasher.update(r.value);
+        report(hasher.total, file.size);
       }
     } else {
       for (var off = 0; off < file.size; off += CHUNK) {
+        checkAborted();
         var ab = await file.slice(off, Math.min(file.size, off + CHUNK)).arrayBuffer();
         hasher.update(new Uint8Array(ab));
+        report(Math.min(file.size, off + CHUNK), file.size);
       }
     }
     return hasher.hex();
+  }
+
+  function hashFile(file, onProgress, signal) {
+    if (typeof Worker === 'undefined') {
+      return hashFileLocal(file, onProgress, signal);
+    }
+    return new Promise(function (resolve, reject) {
+      var worker;
+      try {
+        worker = new Worker('/static/hash-worker.js');
+      } catch (e) {
+        hashFileLocal(file, onProgress, signal).then(resolve, reject);
+        return;
+      }
+      var id = 1;
+      var done = false;
+      var onAbort = null;
+      function cleanup() {
+        worker.onmessage = null;
+        worker.onerror = null;
+        try { worker.terminate(); } catch (e) { /* ignore */ }
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      }
+      function resolveOnce(hex) {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(hex);
+      }
+      function rejectOnce(err) {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(err);
+      }
+      if (signal) {
+        if (signal.aborted) {
+          rejectOnce(new Error('Hashing was cancelled.'));
+          return;
+        }
+        onAbort = function () {
+          rejectOnce(new Error('Hashing was cancelled.'));
+        };
+        signal.addEventListener('abort', onAbort);
+      }
+      worker.onmessage = function (ev) {
+        var msg = ev.data || {};
+        if (msg.id !== id) return;
+        if (msg.error) {
+          rejectOnce(new Error(msg.error));
+          return;
+        }
+        if (msg.sha256) {
+          resolveOnce(msg.sha256);
+          return;
+        }
+        if (onProgress && msg.total) {
+          onProgress(msg.progress, msg.total);
+        }
+      };
+      worker.onerror = function () {
+        // Worker script failed to load or crashed: retry on the main thread.
+        if (done) return;
+        done = true;
+        cleanup();
+        hashFileLocal(file, onProgress, signal).then(resolve, reject);
+      };
+      try {
+        worker.postMessage({ type: 'hash', id: id, file: file });
+      } catch (e) {
+        if (done) return;
+        done = true;
+        cleanup();
+        hashFileLocal(file, onProgress, signal).then(resolve, reject);
+      }
+    });
   }
 
   async function uploadWithRetries(url, file, onProgress) {
