@@ -1439,34 +1439,50 @@
         if (verifiedIds[f.id]) { continue; }
         currentFile = f.name;
         var url = uploadUrl(meta.role, jobId, f.id);
-        // Hash the file in a worker (off the main thread) while the upload streams
-        // in parallel; the digest is only needed when finalizing the file.
-        setProgress(base, 'uploading', f.name, 'Checking SHA-256…');
-        var hashAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        // Host staging goes to localhost, where the server hashes the received bytes
+        // with hashlib and returns that digest; recomputing it in the browser would
+        // only slow staging down. Guest uploads hash in a worker concurrently with
+        // the network transfer so the digest is ready when finalizing the file.
+        var hostStage = meta.role === 'host';
+        var hashAbort = null;
         var hashProgress = 0;
         var uploadSent = 0;
         function hashPhase() {
           if (hashProgress <= 0 || hashProgress >= 1) return '';
           return 'Checking SHA-256… ' + Math.floor(hashProgress * 100) + '%';
         }
-        var hashPromise = hashFile(f.file, function (done, total) {
-          if (total > 0) {
-            hashProgress = Math.min(1, done / total);
-            setProgress(base + uploadSent, 'uploading', f.name, hashPhase());
-          }
-        }, hashAbort ? hashAbort.signal : undefined);
-        // Avoid an unhandled rejection if the upload fails before we await the digest.
-        hashPromise.catch(function () {});
+        var hashPromise = null;
+        if (hostStage) {
+          setProgress(base, 'uploading', f.name, '');
+        } else {
+          setProgress(base, 'uploading', f.name, 'Checking SHA-256…');
+          hashAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+          hashPromise = hashFile(f.file, function (done, total) {
+            if (total > 0) {
+              hashProgress = Math.min(1, done / total);
+              setProgress(base + uploadSent, 'uploading', f.name, hashPhase());
+            }
+          }, hashAbort ? hashAbort.signal : undefined);
+          // Avoid an unhandled rejection if the upload fails before we await the digest.
+          hashPromise.catch(function () {});
+        }
+        var uploaded;
         try {
-          await uploadWithRetries(url, f.file, function (sent) {
+          uploaded = await uploadWithRetries(url, f.file, function (sent) {
             uploadSent = sent;
-            setProgress(base + sent, 'uploading', f.name, hashPhase());
+            setProgress(base + sent, 'uploading', f.name, hostStage ? '' : hashPhase());
           });
         } catch (uploadErr) {
           if (hashAbort) hashAbort.abort();
           throw uploadErr;
         }
-        var sha = await hashPromise;
+        var sha;
+        if (hostStage) {
+          sha = uploaded && uploaded.sha256;
+          if (!sha) { sha = await hashFile(f.file); }
+        } else {
+          sha = await hashPromise;
+        }
         setProgress(base + f.size, 'uploading', f.name, '');
         base += f.size;
         setProgress(base, 'finalizing', f.name, '');
@@ -1618,8 +1634,7 @@
     for (var attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await sleep(attempt === 1 ? 1200 : 3200);
       try {
-        await xhrUpload(url, file, onProgress);
-        return;
+        return await xhrUpload(url, file, onProgress);
       } catch (e) {
         lastErr = e;
         if (e && e.fatal) throw e;
@@ -1637,7 +1652,12 @@
         if (e.lengthComputable) onProgress(e.loaded);
       };
       xhr.onload = function () {
-        if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          var body = null;
+          try { body = JSON.parse(xhr.responseText); } catch (e) { body = null; }
+          resolve(body);
+          return;
+        }
         var msg = 'Upload failed (' + xhr.status + ')';
         try {
           var d = JSON.parse(xhr.responseText);
