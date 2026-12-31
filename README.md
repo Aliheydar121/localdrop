@@ -72,7 +72,7 @@ Only one LocalDrop instance runs at a time. Starting the EXE while it is already
 
 ### Transfers, integrity and temporary files
 
-- Files are streamed in chunks (1 MiB server-side; 512 KiB JS hashing chunks). Entire large files are never loaded into RAM.
+- Files are streamed in chunks (4 MiB server-side; 512 KiB JS hashing chunks). Entire large files are never loaded into RAM.
 - **SHA-256 verification**
   - Device → host: the browser computes SHA-256 incrementally while reading the file, and the server computes SHA-256 while receiving it. The transfer is only accepted when both digests and the byte size match.
   - Host → device: staging runs over localhost, so the server's `hashlib` digest of the received bytes is used directly (no redundant browser-side hash); while streaming a download the server hashes the exact bytes sent and only marks the file delivered when the digest matches the staged SHA-256. A mismatch marks the transfer **Interrupted** with an error and it is not marked complete.

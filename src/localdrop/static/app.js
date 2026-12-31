@@ -116,6 +116,12 @@
     return parts[parts.length - 1];
   }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // Avoid replacing DOM nodes (and losing clicks/focus) when the markup is unchanged.
+  function setHtml(el, html) {
+    if (!el || el.innerHTML === html) return false;
+    el.innerHTML = html;
+    return true;
+  }
   function plural(n, one, many) { return n === 1 ? one : (many || one + 's'); }
   function platformIcon(platform) {
     var p = String(platform || '').toLowerCase();
@@ -797,7 +803,7 @@
 
     var pendingEl = document.getElementById('pending-list');
     if (pendingEl) {
-      pendingEl.innerHTML = pending.map(function (d) {
+      setHtml(pendingEl, pending.map(function (d) {
         return '<div class="pending-item">' +
           '<div class="device-icon">' + platformIcon(d.platform) + '</div>' +
           '<div class="device-info"><div class="device-name">' + esc(d.name) + '</div>' +
@@ -806,7 +812,7 @@
             '<button class="btn btn-ok btn-sm" data-action="approve-device" data-id="' + esc(d.id) + '">Approve</button>' +
             '<button class="btn btn-danger-soft btn-sm" data-action="reject-device" data-id="' + esc(d.id) + '">Reject</button>' +
           '</div></div>';
-      }).join('');
+      }).join(''));
     }
 
     var listEl = document.getElementById('device-list');
@@ -815,9 +821,9 @@
     devices.filter(function (d) { return d.is_host; }).forEach(function (d) { items.push(deviceRow(d, true)); });
     clients.filter(function (d) { return d.status === 'approved'; }).forEach(function (d) { items.push(deviceRow(d, false)); });
     if (!items.length) {
-      listEl.innerHTML = '<li class="empty-hint">No devices connected yet. Scan the QR code with your phone to connect.</li>';
+      setHtml(listEl, '<li class="empty-hint">No devices connected yet. Scan the QR code with your phone to connect.</li>');
     } else {
-      listEl.innerHTML = items.join('');
+      setHtml(listEl, items.join(''));
     }
   }
 
@@ -846,14 +852,14 @@
       return d.role === 'client' && d.status === 'approved' && d.online;
     });
     if (!available.length) {
-      el.innerHTML = '<div class="empty-hint">No devices are connected yet. Scan the QR code with your phone, then approve it above.</div>';
+      setHtml(el, '<div class="empty-hint">No devices are connected yet. Scan the QR code with your phone, then approve it above.</div>');
       return;
     }
-    el.innerHTML = available.map(function (d) {
+    setHtml(el, available.map(function (d) {
       var sel = S.selectedRecipients.has(d.id);
       return '<button class="chip-btn' + (sel ? ' selected' : '') + '" data-action="toggle-recipient" data-id="' + esc(d.id) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
         '<span class="check"></span><span class="dev-dot"></span><span>' + esc(d.name) + '</span></button>';
-    }).join('');
+    }).join(''));
   }
 
   function filesSummary(files, packaged, archiveName) {
@@ -873,7 +879,7 @@
     var el = document.getElementById('banners');
     if (!el) return;
     var requests = (S.state && S.state.incoming_requests) || [];
-    el.innerHTML = requests.map(function (job) {
+    setHtml(el, requests.map(function (job) {
       return '<div class="approval-card" role="alert">' +
         '<div class="approval-head"><div class="approval-icon">' + ICON_BELL + '</div>' +
           '<div><p class="approval-title">' + esc(job.sender_name) + ' wants to send you files</p>' +
@@ -884,7 +890,7 @@
           '<button class="btn btn-primary" data-action="accept-incoming" data-id="' + esc(job.id) + '">Accept transfer</button>' +
           '<button class="btn btn-secondary" data-action="decline-incoming" data-id="' + esc(job.id) + '">Decline</button>' +
         '</div></div>';
-    }).join('');
+    }).join(''));
   }
 
   function renderClientHeader() {
@@ -945,8 +951,8 @@
         '<div class="device-meta">' + esc(me.platform) + ' · ' + esc(me.browser) + ' · ' + esc(me.ip || '') + '</div></div></li>');
     }
     var pendingEl = document.getElementById('pending-list');
-    if (pendingEl) pendingEl.innerHTML = '';
-    el.innerHTML = list.join('') || '<li class="empty-hint">No devices connected.</li>';
+    if (pendingEl) setHtml(pendingEl, '');
+    setHtml(el, list.join('') || '<li class="empty-hint">No devices connected.</li>');
   }
 
   function renderClientBanners() {
@@ -1074,12 +1080,13 @@
     var countEl = document.getElementById('queue-count');
     if (countEl) countEl.textContent = items.length ? (items.length + ' ' + plural(items.length, 'item')) : '';
     if (!items.length) {
-      list.innerHTML = '<div class="queue-empty">No transfers yet. ' +
-        (role === 'host' ? 'Add files above or wait for a device to send something.' : 'Send files or wait for the host to offer some.') + '</div>';
+      setHtml(list, '<div class="queue-empty">No transfers yet. ' +
+        (role === 'host' ? 'Add files above or wait for a device to send something.' : 'Send files or wait for the host to offer some.') + '</div>');
       return;
     }
-    list.innerHTML = items.map(function (item) { return queueItemHtml(item, role); }).join('');
-    applyWidths(list);
+    if (setHtml(list, items.map(function (item) { return queueItemHtml(item, role); }).join(''))) {
+      applyWidths(list);
+    }
   }
 
   function queueItemHtml(item, role) {
