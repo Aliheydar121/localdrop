@@ -19,6 +19,8 @@
     pendingKey: '',
     pairMessage: '',
     selectedRecipients: new Set(),
+    recipientOptOut: new Set(),
+    lastAvailableKey: '',
     tray: [],
     trayFolder: false,
     creatingTransfer: false,
@@ -713,12 +715,26 @@
   // ------------------------------------------------------------------ rendering: host
   function pruneRecipients() {
     if (!S.state) return;
-    var available = new Set((S.state.devices || []).filter(function (d) {
+    var availList = (S.state.devices || []).filter(function (d) {
       return d.role === 'client' && d.status === 'approved' && d.online;
-    }).map(function (d) { return d.id; }));
+    });
+    var available = new Set(availList.map(function (d) { return d.id; }));
+    var key = availList.map(function (d) { return d.id; }).sort().join(',');
+    if (key !== S.lastAvailableKey) {
+      S.lastAvailableKey = key;
+      S.recipientOptOut.clear();
+    }
     Array.from(S.selectedRecipients).forEach(function (id) {
       if (!available.has(id)) S.selectedRecipients.delete(id);
     });
+    Array.from(S.recipientOptOut).forEach(function (id) {
+      if (!available.has(id)) S.recipientOptOut.delete(id);
+    });
+    // With exactly one available device, pre-select it so no extra click is needed.
+    if (available.size === 1) {
+      var onlyId = availList[0].id;
+      if (!S.recipientOptOut.has(onlyId)) S.selectedRecipients.add(onlyId);
+    }
   }
 
   function renderHostUI() {
@@ -2065,8 +2081,13 @@
           break;
         }
         case 'toggle-recipient': {
-          if (S.selectedRecipients.has(id)) S.selectedRecipients.delete(id);
-          else S.selectedRecipients.add(id);
+          if (S.selectedRecipients.has(id)) {
+            S.selectedRecipients.delete(id);
+            S.recipientOptOut.add(id);
+          } else {
+            S.selectedRecipients.add(id);
+            S.recipientOptOut.delete(id);
+          }
           renderRecipients();
           updateSendButton();
           break;
