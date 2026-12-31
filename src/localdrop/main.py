@@ -229,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         access_log=False,
         lifespan="on",
         loop="asyncio",
-        http="h11",
+        http="auto",
         timeout_graceful_shutdown=5,
         timeout_keep_alive=30,
     )

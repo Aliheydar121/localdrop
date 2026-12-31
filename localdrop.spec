@@ -10,13 +10,16 @@ ROOT = Path(SPECPATH).resolve()  # noqa: F821 (provided by PyInstaller)
 hiddenimports = sorted(set(
     collect_submodules("uvicorn")
     + collect_submodules("qrcode")
+    + collect_submodules("httptools")
     + [
         "qrcode.image.svg",
+        "httptools",
         "uvicorn.logging",
         "uvicorn.loops.auto",
         "uvicorn.loops.asyncio",
         "uvicorn.protocols.http.auto",
         "uvicorn.protocols.http.h11_impl",
+        "uvicorn.protocols.http.httptools_impl",
         "uvicorn.protocols.websockets.auto",
         "uvicorn.lifespan.on",
     ]
