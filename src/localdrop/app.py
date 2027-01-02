@@ -275,7 +275,7 @@ def create_app(config: Config, runtime: Runtime | None = None) -> FastAPI:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; "
+            "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; worker-src 'self'; "
             "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
         path = request.url.path
@@ -317,7 +317,7 @@ def create_app(config: Config, runtime: Runtime | None = None) -> FastAPI:
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     # ------------------------------------------------------------------ host info
-    def host_server_info() -> dict:
+    def host_server_info(temp_status: dict | None = None) -> dict:
         net = store.network_snapshot()
         interfaces = net["interfaces"]
         pair_ips = [
@@ -355,7 +355,7 @@ def create_app(config: Config, runtime: Runtime | None = None) -> FastAPI:
             "received_dir": str(store.received_dir),
             "log_path": str(config.log_path) if config.log_path else None,
             "free_bytes": free_bytes,
-            "temp": store.cleanup_status(),
+            "temp": temp_status if temp_status is not None else store.cleanup_status(),
             "host_name": store.hostname,
             "peer_count": runtime.host_presence_count,
         }
@@ -451,7 +451,7 @@ def create_app(config: Config, runtime: Runtime | None = None) -> FastAPI:
         auth = resolve_auth(runtime, request)
         if auth.role == "host":
             state = store.host_state(runtime)
-            state["server"] = host_server_info()
+            state["server"] = host_server_info(state.get("temp"))
             return state
         if auth.role == "client_token":
             device = auth.device

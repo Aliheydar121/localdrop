@@ -76,7 +76,9 @@ with sync_playwright() as p:
     print('phone copy toast:', phone.locator('#toasts').inner_text().replace('\n',' | '))
 
     # ---- host sends 2 files -> phone (multi-file sequence)
-    host.click('[data-action="toggle-recipient"]')
+    # Only the phone is connected, so it should already be auto-selected.
+    if host.locator('[data-action="toggle-recipient"].selected').count() == 0:
+        host.click('[data-action="toggle-recipient"]')
     host.set_input_files('#file-input', [str(work/'alpha.txt'), str(work/'beta.bin')])
     host.wait_for_selector('.tray-item')
     print('host tray summary:', host.locator('#tray-summary').inner_text())

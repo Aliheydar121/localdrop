@@ -29,7 +29,6 @@ from .security import (
     is_valid_sha256,
     sanitize_filename,
     sanitize_rel_path,
-    sha256_file,
     unique_arcname,
 )
 
@@ -1175,9 +1174,8 @@ class Store:
                 check_disk_space(self.temp_dir, declared_total, "ZIP packaging")
                 zip_tmp = temp_dir / "bundle.zip"
                 entries = [(f.temp_path, f.rel_path or f.name) for f in files]
-                build_zip(zip_tmp, entries)
+                zip_sha = build_zip(zip_tmp, entries)
                 zip_size = os.path.getsize(zip_tmp)
-                zip_sha = sha256_file(zip_tmp)
                 safe_archive = sanitize_filename(archive_name, "LocalDrop.zip")
                 if not safe_archive.lower().endswith(".zip"):
                     safe_archive += ".zip"

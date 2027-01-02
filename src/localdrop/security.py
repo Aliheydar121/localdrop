@@ -10,7 +10,7 @@ import time
 import unicodedata
 import zipfile
 
-CHUNK_SIZE = 1024 * 1024  # 1 MiB streaming chunks
+CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB streaming chunks
 DISK_RESERVE_BYTES = 64 * 1024 * 1024  # keep a little headroom on the volume
 
 _WIN_RESERVED = {
@@ -134,16 +134,40 @@ def format_size(num_bytes: int | float) -> str:
     return f"{value:.1f} TB"
 
 
-def build_zip(zip_path: str | os.PathLike[str], entries: list[tuple[str, str]]) -> None:
-    """Create a STORED (fast, no RAM blow-up) ZIP64 capable archive from file entries."""
+class _HashingWriter:
+    """File-like writer that hashes every byte written through it."""
+
+    def __init__(self, fh) -> None:
+        self._fh = fh
+        self._hasher = hashlib.sha256()
+
+    def write(self, data) -> int:
+        self._hasher.update(data)
+        return self._fh.write(data)
+
+    def flush(self) -> None:
+        self._fh.flush()
+
+    def tell(self) -> int:
+        return self._fh.tell()
+
+    def hexdigest(self) -> str:
+        return self._hasher.hexdigest()
+
+
+def build_zip(zip_path: str | os.PathLike[str], entries: list[tuple[str, str]]) -> str:
+    """Create a STORED (fast, no RAM blow-up) ZIP64 archive and return its SHA-256."""
     used: set[str] = set()
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
-        for src, arc in entries:
-            safe_arc = unique_arcname(sanitize_rel_path(arc, os.path.basename(src)), used)
-            info = zipfile.ZipInfo.from_file(src, arcname=safe_arc)
-            info.compress_type = zipfile.ZIP_STORED
-            with open(src, "rb") as src_fh, zf.open(info, "w", force_zip64=True) as dst_fh:
-                shutil.copyfileobj(src_fh, dst_fh, length=CHUNK_SIZE)
+    with open(zip_path, "wb") as raw_fh:
+        writer = _HashingWriter(raw_fh)
+        with zipfile.ZipFile(writer, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+            for src, arc in entries:
+                safe_arc = unique_arcname(sanitize_rel_path(arc, os.path.basename(src)), used)
+                info = zipfile.ZipInfo.from_file(src, arcname=safe_arc)
+                info.compress_type = zipfile.ZIP_STORED
+                with open(src, "rb") as src_fh, zf.open(info, "w", force_zip64=True) as dst_fh:
+                    shutil.copyfileobj(src_fh, dst_fh, length=CHUNK_SIZE)
+        return writer.hexdigest()
 
 
 def choose_archive_name(

@@ -72,10 +72,10 @@ Only one LocalDrop instance runs at a time. Starting the EXE while it is already
 
 ### Transfers, integrity and temporary files
 
-- Files are streamed in chunks (1 MiB server-side; 2 MiB JS hashing chunks). Entire large files are never loaded into RAM.
+- Files are streamed in chunks (4 MiB server-side; 512 KiB JS hashing chunks). Entire large files are never loaded into RAM.
 - **SHA-256 verification**
   - Device → host: the browser computes SHA-256 incrementally while reading the file, and the server computes SHA-256 while receiving it. The transfer is only accepted when both digests and the byte size match.
-  - Host → device: staged files are hashed when staged; while streaming a download the server hashes the exact bytes sent and only marks the file delivered when the digest matches the staged SHA-256. A mismatch marks the transfer **Interrupted** with an error and it is not marked complete.
+  - Host → device: staging runs over localhost, so the server's `hashlib` digest of the received bytes is used directly (no redundant browser-side hash); while streaming a download the server hashes the exact bytes sent and only marks the file delivered when the digest matches the staged SHA-256. A mismatch marks the transfer **Interrupted** with an error and it is not marked complete.
 - Incoming data is written to a per-transfer temp directory first (`LocalDrop/temp/in_…`). Only after verification are files moved to `LocalDrop/Received/…` (or a verified ZIP is built in temp and moved into place).
 - Outgoing staged files stay in `LocalDrop/temp/out_…` until all intended recipients have finished, declined, expired or failed. If the last recipient is interrupted, files remain available for retry.
 - A background janitor cleans up completed/declined/cancelled jobs, timed-out approvals, stalled uploads, abandoned offers and old interrupted transfers. Active uploads and active downloads are never deleted.
@@ -223,6 +223,7 @@ localdrop/
       styles.css             responsive modern UI
       app.js                 vanilla JS UI, transfer queue, upload/hash logic, native download driver
       sha256.js              incremental SHA-256 for streaming upload verification
+      hash-worker.js         Web Worker that hashes files off the main thread
       favicon.svg
   tests/
     conftest.py, helpers.py
@@ -235,7 +236,7 @@ localdrop/
 
 - **Windows PC** runs Uvicorn/FastAPI on all interfaces and serves the bundled frontend; it is the host and relay.
 - **Clients** are ordinary browsers; real-time updates use lightweight ~0.9 s state polling (`/api/state`), with separate `/api/texts` fetches only when the text version changes.
-- **Browser uploads** hash the file locally in chunks with `sha256.js`, then send it via `XMLHttpRequest` (streamed from disk by the browser with native upload progress and Content-Length). Automatic retries reset the server-side temp file and re-upload from the start.
+- **Browser uploads**: guest uploads hash the file locally in a Web Worker (`hash-worker.js` + `sha256.js`) while the `XMLHttpRequest` upload streams from disk in parallel (native upload progress and Content-Length); the digest is only required when finalizing the file. Host staging skips the browser hash and uses the server's `hashlib` digest returned by the upload response, so staging runs at disk speed. Hashing is off the main thread so the UI stays responsive. Automatic retries reset the server-side temp file and re-upload from the start (the computed digest is reused).
 - **Browser downloads** use native `<a download>` links driven one file at a time from the Transfers list; the server streams with backpressure, tracks progress/speed/ETA and verifies the transmitted bytes against the staged SHA-256.
 - **Long-running cleanup** runs in a tiny background thread; **network refresh** and **janitor** run in the asyncio monitor loop; **file I/O** for zipping and network enumeration runs in worker threads so polling stays responsive.
 - **Shutdown** is triggered by the explicit Stop button or by the host browser page closing (detected through a small SSE presence stream with a 5-second grace period so refreshes don't stop the server).

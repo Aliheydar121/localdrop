@@ -19,6 +19,8 @@
     pendingKey: '',
     pairMessage: '',
     selectedRecipients: new Set(),
+    recipientOptOut: new Set(),
+    lastAvailableKey: '',
     tray: [],
     trayFolder: false,
     creatingTransfer: false,
@@ -116,6 +118,12 @@
     return parts[parts.length - 1];
   }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // Avoid replacing DOM nodes (and losing clicks/focus) when the markup is unchanged.
+  function setHtml(el, html) {
+    if (!el || el.innerHTML === html) return false;
+    el.innerHTML = html;
+    return true;
+  }
   function plural(n, one, many) { return n === 1 ? one : (many || one + 's'); }
   function platformIcon(platform) {
     var p = String(platform || '').toLowerCase();
@@ -707,12 +715,26 @@
   // ------------------------------------------------------------------ rendering: host
   function pruneRecipients() {
     if (!S.state) return;
-    var available = new Set((S.state.devices || []).filter(function (d) {
+    var availList = (S.state.devices || []).filter(function (d) {
       return d.role === 'client' && d.status === 'approved' && d.online;
-    }).map(function (d) { return d.id; }));
+    });
+    var available = new Set(availList.map(function (d) { return d.id; }));
+    var key = availList.map(function (d) { return d.id; }).sort().join(',');
+    if (key !== S.lastAvailableKey) {
+      S.lastAvailableKey = key;
+      S.recipientOptOut.clear();
+    }
     Array.from(S.selectedRecipients).forEach(function (id) {
       if (!available.has(id)) S.selectedRecipients.delete(id);
     });
+    Array.from(S.recipientOptOut).forEach(function (id) {
+      if (!available.has(id)) S.recipientOptOut.delete(id);
+    });
+    // With exactly one available device, pre-select it so no extra click is needed.
+    if (available.size === 1) {
+      var onlyId = availList[0].id;
+      if (!S.recipientOptOut.has(onlyId)) S.selectedRecipients.add(onlyId);
+    }
   }
 
   function renderHostUI() {
@@ -797,7 +819,7 @@
 
     var pendingEl = document.getElementById('pending-list');
     if (pendingEl) {
-      pendingEl.innerHTML = pending.map(function (d) {
+      setHtml(pendingEl, pending.map(function (d) {
         return '<div class="pending-item">' +
           '<div class="device-icon">' + platformIcon(d.platform) + '</div>' +
           '<div class="device-info"><div class="device-name">' + esc(d.name) + '</div>' +
@@ -806,7 +828,7 @@
             '<button class="btn btn-ok btn-sm" data-action="approve-device" data-id="' + esc(d.id) + '">Approve</button>' +
             '<button class="btn btn-danger-soft btn-sm" data-action="reject-device" data-id="' + esc(d.id) + '">Reject</button>' +
           '</div></div>';
-      }).join('');
+      }).join(''));
     }
 
     var listEl = document.getElementById('device-list');
@@ -815,9 +837,9 @@
     devices.filter(function (d) { return d.is_host; }).forEach(function (d) { items.push(deviceRow(d, true)); });
     clients.filter(function (d) { return d.status === 'approved'; }).forEach(function (d) { items.push(deviceRow(d, false)); });
     if (!items.length) {
-      listEl.innerHTML = '<li class="empty-hint">No devices connected yet. Scan the QR code with your phone to connect.</li>';
+      setHtml(listEl, '<li class="empty-hint">No devices connected yet. Scan the QR code with your phone to connect.</li>');
     } else {
-      listEl.innerHTML = items.join('');
+      setHtml(listEl, items.join(''));
     }
   }
 
@@ -846,14 +868,14 @@
       return d.role === 'client' && d.status === 'approved' && d.online;
     });
     if (!available.length) {
-      el.innerHTML = '<div class="empty-hint">No devices are connected yet. Scan the QR code with your phone, then approve it above.</div>';
+      setHtml(el, '<div class="empty-hint">No devices are connected yet. Scan the QR code with your phone, then approve it above.</div>');
       return;
     }
-    el.innerHTML = available.map(function (d) {
+    setHtml(el, available.map(function (d) {
       var sel = S.selectedRecipients.has(d.id);
       return '<button class="chip-btn' + (sel ? ' selected' : '') + '" data-action="toggle-recipient" data-id="' + esc(d.id) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
         '<span class="check"></span><span class="dev-dot"></span><span>' + esc(d.name) + '</span></button>';
-    }).join('');
+    }).join(''));
   }
 
   function filesSummary(files, packaged, archiveName) {
@@ -873,7 +895,7 @@
     var el = document.getElementById('banners');
     if (!el) return;
     var requests = (S.state && S.state.incoming_requests) || [];
-    el.innerHTML = requests.map(function (job) {
+    setHtml(el, requests.map(function (job) {
       return '<div class="approval-card" role="alert">' +
         '<div class="approval-head"><div class="approval-icon">' + ICON_BELL + '</div>' +
           '<div><p class="approval-title">' + esc(job.sender_name) + ' wants to send you files</p>' +
@@ -884,7 +906,7 @@
           '<button class="btn btn-primary" data-action="accept-incoming" data-id="' + esc(job.id) + '">Accept transfer</button>' +
           '<button class="btn btn-secondary" data-action="decline-incoming" data-id="' + esc(job.id) + '">Decline</button>' +
         '</div></div>';
-    }).join('');
+    }).join(''));
   }
 
   function renderClientHeader() {
@@ -945,8 +967,8 @@
         '<div class="device-meta">' + esc(me.platform) + ' · ' + esc(me.browser) + ' · ' + esc(me.ip || '') + '</div></div></li>');
     }
     var pendingEl = document.getElementById('pending-list');
-    if (pendingEl) pendingEl.innerHTML = '';
-    el.innerHTML = list.join('') || '<li class="empty-hint">No devices connected.</li>';
+    if (pendingEl) setHtml(pendingEl, '');
+    setHtml(el, list.join('') || '<li class="empty-hint">No devices connected.</li>');
   }
 
   function renderClientBanners() {
@@ -1074,12 +1096,13 @@
     var countEl = document.getElementById('queue-count');
     if (countEl) countEl.textContent = items.length ? (items.length + ' ' + plural(items.length, 'item')) : '';
     if (!items.length) {
-      list.innerHTML = '<div class="queue-empty">No transfers yet. ' +
-        (role === 'host' ? 'Add files above or wait for a device to send something.' : 'Send files or wait for the host to offer some.') + '</div>';
+      setHtml(list, '<div class="queue-empty">No transfers yet. ' +
+        (role === 'host' ? 'Add files above or wait for a device to send something.' : 'Send files or wait for the host to offer some.') + '</div>');
       return;
     }
-    list.innerHTML = items.map(function (item) { return queueItemHtml(item, role); }).join('');
-    applyWidths(list);
+    if (setHtml(list, items.map(function (item) { return queueItemHtml(item, role); }).join(''))) {
+      applyWidths(list);
+    }
   }
 
   function queueItemHtml(item, role) {
@@ -1414,10 +1437,10 @@
 
     function setProgress(bytes, status, file, phase) {
       var now = performance.now();
-      if (status === 'uploading' && phase !== 'hashing') {
+      if (status === 'uploading' && phase !== 'hashing' && bytes > lastB) {
         if (lastT && now > lastT) {
           var inst = (bytes - lastB) / ((now - lastT) / 1000);
-          if (bytes >= lastB && inst >= 0) speed = speed ? (speed * 0.72 + inst * 0.28) : inst;
+          if (inst >= 0) speed = speed ? (speed * 0.72 + inst * 0.28) : inst;
         }
         lastT = now;
         lastB = bytes;
@@ -1439,14 +1462,51 @@
         if (verifiedIds[f.id]) { continue; }
         currentFile = f.name;
         var url = uploadUrl(meta.role, jobId, f.id);
-        // Hash the file locally first (incremental, chunked), then send it with XHR
-        // so the browser streams the file from disk with native upload progress.
-        setProgress(base, 'uploading', f.name, 'Checking SHA-256…');
-        var sha = await hashFile(f.file);
-        setProgress(base, 'uploading', f.name, '');
-        await uploadWithRetries(url, f.file, function (sent) {
-          setProgress(base + sent, 'uploading', f.name, '');
-        });
+        // Host staging goes to localhost, where the server hashes the received bytes
+        // with hashlib and returns that digest; recomputing it in the browser would
+        // only slow staging down. Guest uploads hash in a worker concurrently with
+        // the network transfer so the digest is ready when finalizing the file.
+        var hostStage = meta.role === 'host';
+        var hashAbort = null;
+        var hashProgress = 0;
+        var uploadSent = 0;
+        function hashPhase() {
+          if (hashProgress <= 0 || hashProgress >= 1) return '';
+          return 'Checking SHA-256… ' + Math.floor(hashProgress * 100) + '%';
+        }
+        var hashPromise = null;
+        if (hostStage) {
+          setProgress(base, 'uploading', f.name, '');
+        } else {
+          setProgress(base, 'uploading', f.name, 'Checking SHA-256…');
+          hashAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+          hashPromise = hashFile(f.file, function (done, total) {
+            if (total > 0) {
+              hashProgress = Math.min(1, done / total);
+              setProgress(base + uploadSent, 'uploading', f.name, hashPhase());
+            }
+          }, hashAbort ? hashAbort.signal : undefined);
+          // Avoid an unhandled rejection if the upload fails before we await the digest.
+          hashPromise.catch(function () {});
+        }
+        var uploaded;
+        try {
+          uploaded = await uploadWithRetries(url, f.file, function (sent) {
+            uploadSent = sent;
+            setProgress(base + sent, 'uploading', f.name, hostStage ? '' : hashPhase());
+          });
+        } catch (uploadErr) {
+          if (hashAbort) hashAbort.abort();
+          throw uploadErr;
+        }
+        var sha;
+        if (hostStage) {
+          sha = uploaded && uploaded.sha256;
+          if (!sha) { sha = await hashFile(f.file); }
+        } else {
+          sha = await hashPromise;
+        }
+        setProgress(base + f.size, 'uploading', f.name, '');
         base += f.size;
         setProgress(base, 'finalizing', f.name, '');
         var completeRes = await fetch(url + '/complete', {
@@ -1486,23 +1546,110 @@
     }
   }
 
-  async function hashFile(file) {
+  // Fallback used only when Web Workers are unavailable or fail to start.
+  async function hashFileLocal(file, onProgress, signal) {
     var hasher = new Sha256();
-    var CHUNK = 2 * 1024 * 1024;
+    var CHUNK = 512 * 1024;
+    function report(done, total) {
+      if (onProgress) onProgress(done, total);
+    }
+    function checkAborted() {
+      if (signal && signal.aborted) throw new Error('Hashing was cancelled.');
+    }
     if (file.stream) {
       var reader = file.stream().getReader();
       while (true) {
+        checkAborted();
         var r = await reader.read();
         if (r.done) break;
         hasher.update(r.value);
+        report(hasher.total, file.size);
       }
     } else {
       for (var off = 0; off < file.size; off += CHUNK) {
+        checkAborted();
         var ab = await file.slice(off, Math.min(file.size, off + CHUNK)).arrayBuffer();
         hasher.update(new Uint8Array(ab));
+        report(Math.min(file.size, off + CHUNK), file.size);
       }
     }
     return hasher.hex();
+  }
+
+  function hashFile(file, onProgress, signal) {
+    if (typeof Worker === 'undefined') {
+      return hashFileLocal(file, onProgress, signal);
+    }
+    return new Promise(function (resolve, reject) {
+      var worker;
+      try {
+        worker = new Worker('/static/hash-worker.js');
+      } catch (e) {
+        hashFileLocal(file, onProgress, signal).then(resolve, reject);
+        return;
+      }
+      var id = 1;
+      var done = false;
+      var onAbort = null;
+      function cleanup() {
+        worker.onmessage = null;
+        worker.onerror = null;
+        try { worker.terminate(); } catch (e) { /* ignore */ }
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      }
+      function resolveOnce(hex) {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(hex);
+      }
+      function rejectOnce(err) {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(err);
+      }
+      if (signal) {
+        if (signal.aborted) {
+          rejectOnce(new Error('Hashing was cancelled.'));
+          return;
+        }
+        onAbort = function () {
+          rejectOnce(new Error('Hashing was cancelled.'));
+        };
+        signal.addEventListener('abort', onAbort);
+      }
+      worker.onmessage = function (ev) {
+        var msg = ev.data || {};
+        if (msg.id !== id) return;
+        if (msg.error) {
+          rejectOnce(new Error(msg.error));
+          return;
+        }
+        if (msg.sha256) {
+          resolveOnce(msg.sha256);
+          return;
+        }
+        if (onProgress && msg.total) {
+          onProgress(msg.progress, msg.total);
+        }
+      };
+      worker.onerror = function () {
+        // Worker script failed to load or crashed: retry on the main thread.
+        if (done) return;
+        done = true;
+        cleanup();
+        hashFileLocal(file, onProgress, signal).then(resolve, reject);
+      };
+      try {
+        worker.postMessage({ type: 'hash', id: id, file: file });
+      } catch (e) {
+        if (done) return;
+        done = true;
+        cleanup();
+        hashFileLocal(file, onProgress, signal).then(resolve, reject);
+      }
+    });
   }
 
   async function uploadWithRetries(url, file, onProgress) {
@@ -1510,8 +1657,7 @@
     for (var attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await sleep(attempt === 1 ? 1200 : 3200);
       try {
-        await xhrUpload(url, file, onProgress);
-        return;
+        return await xhrUpload(url, file, onProgress);
       } catch (e) {
         lastErr = e;
         if (e && e.fatal) throw e;
@@ -1529,7 +1675,12 @@
         if (e.lengthComputable) onProgress(e.loaded);
       };
       xhr.onload = function () {
-        if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          var body = null;
+          try { body = JSON.parse(xhr.responseText); } catch (e) { body = null; }
+          resolve(body);
+          return;
+        }
         var msg = 'Upload failed (' + xhr.status + ')';
         try {
           var d = JSON.parse(xhr.responseText);
@@ -1930,8 +2081,13 @@
           break;
         }
         case 'toggle-recipient': {
-          if (S.selectedRecipients.has(id)) S.selectedRecipients.delete(id);
-          else S.selectedRecipients.add(id);
+          if (S.selectedRecipients.has(id)) {
+            S.selectedRecipients.delete(id);
+            S.recipientOptOut.add(id);
+          } else {
+            S.selectedRecipients.add(id);
+            S.recipientOptOut.delete(id);
+          }
           renderRecipients();
           updateSendButton();
           break;
